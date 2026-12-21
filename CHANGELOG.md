@@ -2,7 +2,7 @@
 
 The project follows [Semantic Versioning](https://semver.org/). The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
-## [Unreleased]
+## [1.1.1] - 2026-12-22
 
 ### Fixed
 
@@ -10,6 +10,10 @@ The project follows [Semantic Versioning](https://semver.org/). The format is ba
 - `--install` shows why a Python tool failed to build instead of uv's general hint, and retries downloads after a dropped connection or a server error.
 - `--install` reads ExifTool's version and checksums from SourceForge when exiftool.org doesn't answer.
 - crt.sh and Wayback Machine lookups wait up to a minute for the site to recover from a 502 before giving up.
+
+### Changed
+
+- The Docker image updates Maigret to 0.6.7, dnspython to 2.9.2 (fixes two denial-of-service vulnerabilities) and idna to 3.22.
 
 ## [1.1.0] - 2026-09-24
 
