@@ -1,11 +1,16 @@
 """Call tools through the server over stdio and fail if any of them reports an error.
 
+crt.sh and the Wayback Machine being down is only a warning: it says nothing about this project.
+
     python scripts/try_tools.py dns_lookup '{"name": "example.com"}' whois_lookup '{"query": "example.com"}'
 """
 
 import json
+import re
 import subprocess
 import sys
+
+SITE_DOWN = re.compile(r"(crt\.sh|web\.archive\.org) (answered HTTP 5\d\d|could not be reached)")
 
 
 def main(arguments: list[str]) -> int:
@@ -36,8 +41,11 @@ def main(arguments: list[str]) -> int:
         result = reply.get("result") or {}
         output = result["content"][0]["text"] if result else json.dumps(reply.get("error"))
         ok = bool(result) and not result.get("isError")
-        failed += not ok
-        print(f"{'ok' if ok else 'FAILED':<6} {name}: {output[:400]}\n", flush=True)
+        down = not ok and SITE_DOWN.match(output)
+        failed += not ok and not down
+        print(f"{'ok' if ok else 'DOWN' if down else 'FAILED':<6} {name}: {output[:400]}\n", flush=True)
+        if down:
+            print(f"::warning title={name} not checked::{output[:200]}", flush=True)
     server.stdin.close()
     server.wait(60)
     return 1 if failed else 0

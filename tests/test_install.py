@@ -166,6 +166,51 @@ def test_github_packages_install_the_latest_release(monkeypatch):
     assert commands == [["uv", "tool", "install", "--python", "3.12", requirement]]
 
 
+def test_dnsrecon_gets_the_python_it_requires(monkeypatch):
+    commands = []
+
+    async def fake_run(command, cwd=None):
+        commands.append(command)
+        return install.process.Completed(0, "", "")
+
+    async def fake_release(repository):
+        return {"tag_name": "1.7.0"}
+
+    monkeypatch.setenv("UV", "uv")
+    monkeypatch.setattr(install.process, "run", fake_run)
+    monkeypatch.setattr(install, "_release", fake_release)
+    asyncio.run(install._uv_tool("dnsrecon"))
+    assert commands[0][:5] == ["uv", "tool", "install", "--python", "3.14"]
+
+
+def test_failed_build_shows_the_reason_not_the_hint(monkeypatch):
+    stderr = "Traceback:\n     SyntaxError: invalid syntax\n\nhint: Build failures usually indicate a problem\n"
+
+    async def fake_run(command, cwd=None):
+        return install.process.Completed(1, "", stderr)
+
+    monkeypatch.setattr(install.process, "run", fake_run)
+    with pytest.raises(InstallError, match="^SyntaxError: invalid syntax$"):
+        asyncio.run(install._run(["uv"]))
+
+
+def test_download_survives_a_dropped_connection(monkeypatch):
+    replies = [install.web.WebError("exiftool.org could not be reached"), b"13.69"]
+
+    def fake_fetch(url, **options):
+        reply = replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    async def fake_sleep(seconds):
+        pass
+
+    monkeypatch.setattr(install.web, "fetch", fake_fetch)
+    monkeypatch.setattr(install.web.asyncio, "sleep", fake_sleep)
+    assert asyncio.run(install._download("https://exiftool.org/ver.txt")) == b"13.69"
+
+
 def test_dnstwist_gets_only_the_extras_it_uses(monkeypatch):
     commands = []
 

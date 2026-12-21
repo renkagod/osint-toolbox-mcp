@@ -2,6 +2,14 @@
 
 The project follows [Semantic Versioning](https://semver.org/). The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Fixed
+
+- `--install` puts dnsrecon on Python 3.14, which dnsrecon 1.7.0 requires; on 3.12 it no longer built.
+- `--install` shows why a Python tool failed to build instead of uv's general hint, and retries downloads after a dropped connection or a server error.
+- crt.sh and Wayback Machine lookups wait up to a minute for the site to recover from a 502 before giving up.
+
 ## [1.1.0] - 2026-09-24
 
 ### Added

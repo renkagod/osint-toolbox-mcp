@@ -754,7 +754,7 @@ TOOLS: tuple[Tool, ...] = (
         },
         required=("domain",),
         requires=Program(("dnsrecon",), "OSINT_DNSRECON"),
-        install="uv tool install git+https://github.com/darkoperator/dnsrecon@1.6.3 (or a newer release tag)",
+        install="uv tool install --python 3.14 git+https://github.com/darkoperator/dnsrecon@1.7.0 (or a newer release tag)",
         probe=("--help",),
         run=_dnsrecon,
     ),

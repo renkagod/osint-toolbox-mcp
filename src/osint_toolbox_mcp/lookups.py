@@ -17,11 +17,15 @@ def _json(data: Any) -> str:
     return json.dumps(data, ensure_ascii=False, indent=1)
 
 
-async def _get_json(url: str, **options: Any) -> Any:
+async def _get_json(url: str, pauses: tuple[float, ...] = (), **options: Any) -> Any:
     try:
-        return await asyncio.to_thread(web.fetch_json, url, **options)
+        return await web.patiently(web.fetch_json, url, pauses, **options)
     except web.WebError as error:
         raise ToolError(str(error)) from error
+
+
+# crt.sh and the Wayback Machine often answer 502 under load and recover within a minute
+_BUSY_SITE_PAUSES = (10, 20, 30)
 
 
 # WHOIS: RDAP first, the WHOIS protocol (port 43) for registries without RDAP, like .ru
@@ -173,16 +177,7 @@ async def crtsh_certificate_search(arguments: dict[str, Any], located: Any = Non
     if not flag(arguments, "include_expired", True):
         query["exclude"] = "expired"
     url = f"https://crt.sh/?{urllib.parse.urlencode(query)}"
-    for attempt in range(3):
-        try:
-            certificates = await asyncio.to_thread(web.fetch_json, url, timeout=90)
-            break
-        except web.WebError:
-            # crt.sh often answers 502 under load and recovers within a minute
-            if attempt == 2:
-                certificates = await _get_json(url, timeout=90)
-            else:
-                await asyncio.sleep(5 * (attempt + 1))
+    certificates = await _get_json(url, _BUSY_SITE_PAUSES, timeout=90)
     entries = {entry.strip().lower() for certificate in certificates
                for entry in str(certificate.get("name_value", "")).splitlines() if entry.strip()}
     # Certificates also name email addresses and, in test certificates, free text
@@ -213,7 +208,8 @@ async def wayback_snapshots(arguments: dict[str, Any], located: Any = None) -> s
             if not re.fullmatch(r"\d{4,14}", value):
                 raise ToolError(f"'{key}' must be a date like 2019 or 20190131")
             query[key] = value
-    rows = await _get_json(f"https://web.archive.org/cdx/search/cdx?{urllib.parse.urlencode(query)}", timeout=60)
+    rows = await _get_json(f"https://web.archive.org/cdx/search/cdx?{urllib.parse.urlencode(query)}",
+                           _BUSY_SITE_PAUSES, timeout=60)
     entries = rows[1:] if rows else []
     if not entries:
         return f"The Wayback Machine has no snapshots of {target}."

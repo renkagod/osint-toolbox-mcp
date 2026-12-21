@@ -142,6 +142,33 @@ def test_crtsh_splits_hostnames_and_emails(answers):
     }
 
 
+def test_busy_site_is_retried_until_it_answers(monkeypatch):
+    replies = [web.WebError("crt.sh answered HTTP 502", 502), web.WebError("crt.sh could not be reached"),
+               [{"name_value": "example.com"}]]
+    pauses: list[float] = []
+
+    def fake_fetch_json(url, **options):
+        reply = replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    async def fake_sleep(seconds):
+        pauses.append(seconds)
+
+    monkeypatch.setattr(web, "fetch_json", fake_fetch_json)
+    monkeypatch.setattr(web.asyncio, "sleep", fake_sleep)
+    assert json.loads(run(lookups.crtsh_certificate_search({"domain": "example.com"})))["hostnames"] == ["example.com"]
+    assert pauses == [10, 20]
+
+
+def test_client_errors_are_not_retried(answers, monkeypatch):
+    monkeypatch.setattr(web.asyncio, "sleep", pytest.fail)
+    answers["https://web.archive.org/"] = web.WebError("web.archive.org answered HTTP 400", 400)
+    with pytest.raises(ToolError, match="400"):
+        run(lookups.wayback_snapshots({"url": "example.com"}))
+
+
 def test_wayback_newest_first(answers):
     answers["https://web.archive.org/cdx/search/cdx?"] = [
         ["timestamp", "original", "statuscode", "mimetype"],

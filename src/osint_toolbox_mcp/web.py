@@ -6,6 +6,7 @@ which urllib doesn't support on its own.
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import http.client
 import json
@@ -13,6 +14,7 @@ import socket
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from typing import Any
 
 from . import __version__
@@ -44,6 +46,18 @@ def fetch_json(url: str, **options: Any) -> Any:
         return json.loads(fetch(url, **options))
     except ValueError as error:
         raise WebError(f"{_site(url)} did not answer with JSON") from error
+
+
+async def patiently(request: Callable[..., Any], url: str, pauses: tuple[float, ...], **options: Any) -> Any:
+    """fetch or fetch_json in a thread, retried after each pause while the site is unreachable or answers 5xx."""
+    for pause in pauses:
+        try:
+            return await asyncio.to_thread(request, url, **options)
+        except WebError as error:
+            if error.status is not None and error.status < 500:
+                raise
+            await asyncio.sleep(pause)
+    return await asyncio.to_thread(request, url, **options)
 
 
 def proxy_for(url: str) -> urllib.parse.SplitResult | None:

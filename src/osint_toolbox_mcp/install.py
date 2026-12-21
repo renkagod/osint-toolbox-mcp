@@ -28,6 +28,8 @@ from .tools import IN_CONTAINER, TOOLS, Tool
 
 # Python 3.12 has wheels for every dependency the tools pin (GHunt's Pillow<11 has none for 3.14)
 PYTHON = "3.12"
+# dnsrecon needs 3.14 since its 1.7.0
+PYTHONS = {"dnsrecon": "3.14"}
 
 PACKAGES = {
     "sherlock": "sherlock-project",
@@ -41,6 +43,10 @@ EXTRAS = {"dnstwist": ("dnspython", "tld", "idna")}
 # Not on PyPI: installed from the latest GitHub release, whose main branch can move ahead of any Python we pick
 GITHUB_PACKAGES = {"theharvester": ("theHarvester", "laramies/theHarvester"), "dnsrecon": ("dnsrecon", "darkoperator/dnsrecon")}
 CHECKOUTS = {"spiderfoot": "smicallef/spiderfoot", "blackbird": "antoniaci/blackbird"}
+
+
+# One dropped connection should not cost a whole tool
+_PAUSES = (5, 15)
 
 
 class InstallError(Exception):
@@ -102,6 +108,8 @@ async def _run(command: list[str]) -> None:
     done = await process.run(command)
     if done.returncode != 0:
         lines = (done.stderr.strip() or done.stdout.strip()).splitlines()
+        # uv ends a failed build with a general hint; the reason is the line before it
+        lines = [line.strip() for line in lines if line.strip() and not line.strip().startswith("hint:")]
         raise InstallError(lines[-1] if lines else f"{Path(command[0]).name} exited with code {done.returncode}")
 
 
@@ -112,7 +120,7 @@ async def _uv_tool(label: str) -> str:
         requirement = f"{name} @ https://github.com/{repository}/archive/refs/tags/{tag}.zip"
     else:
         requirement = PACKAGES[label]
-    command = [_uv(), "tool", "install", "--python", PYTHON, requirement]
+    command = [_uv(), "tool", "install", "--python", PYTHONS.get(label, PYTHON), requirement]
     for extra in EXTRAS.get(label, ()):
         command += ["--with", extra]
     await _run(command)
@@ -120,9 +128,13 @@ async def _uv_tool(label: str) -> str:
     return f"done ({requirement}){note}"
 
 
+async def _download(url: str, timeout: float = 30) -> bytes:
+    return await web.patiently(web.fetch, url, _PAUSES, timeout=timeout)
+
+
 async def _checkout(label: str, home: Path) -> str:
     uv = _uv()
-    archive = await asyncio.to_thread(web.fetch, f"https://github.com/{CHECKOUTS[label]}/archive/HEAD.zip", timeout=300)
+    archive = await _download(f"https://github.com/{CHECKOUTS[label]}/archive/HEAD.zip", timeout=300)
     target = home / label
     await asyncio.to_thread(_unpack, archive, target, strip_root=True)
     await _run([uv, "venv", "--quiet", "--python", PYTHON, str(target / ".venv")])
@@ -147,8 +159,8 @@ async def _release(repository: str) -> dict[str, Any]:
     headers = {"Accept": "application/vnd.github+json"}
     if os.environ.get("GITHUB_TOKEN"):
         headers["Authorization"] = f"Bearer {os.environ['GITHUB_TOKEN']}"
-    return await asyncio.to_thread(
-        web.fetch_json, f"https://api.github.com/repos/{repository}/releases/latest", headers=headers
+    return await web.patiently(
+        web.fetch_json, f"https://api.github.com/repos/{repository}/releases/latest", _PAUSES, headers=headers
     )
 
 
@@ -156,7 +168,7 @@ async def _release_file(release: dict[str, Any], name: str) -> bytes:
     urls = {asset["name"]: asset["browser_download_url"] for asset in release.get("assets", [])}
     if name not in urls:
         raise InstallError(f"release {release.get('tag_name')} has no {name}")
-    return await asyncio.to_thread(web.fetch, urls[name], timeout=300)
+    return await _download(urls[name], timeout=300)
 
 
 def _verify(data: bytes, expected: str | None, name: str) -> None:
@@ -202,10 +214,10 @@ async def _subfinder(home: Path) -> str:
 
 async def _exiftool(home: Path) -> str:
     system, _ = _platform()
-    version = (await asyncio.to_thread(web.fetch, "https://exiftool.org/ver.txt")).decode().strip()
+    version = (await _download("https://exiftool.org/ver.txt")).decode().strip()
     if not re.fullmatch(r"\d+\.\d+", version):
         raise InstallError(f"unexpected ExifTool version {version!r}")
-    listing = await asyncio.to_thread(web.fetch, f"https://exiftool.org/checksums-{version}.txt")
+    listing = await _download(f"https://exiftool.org/checksums-{version}.txt")
     sums = dict(re.findall(r"SHA2-256\(([^)]+)\)=\s*([0-9a-f]{64})", listing.decode("utf-8", errors="replace")))
 
     if system == "windows":
@@ -218,9 +230,7 @@ async def _exiftool(home: Path) -> str:
                 "(brew install exiftool, apt install libimage-exiftool-perl)"
             )
         name = f"Image-ExifTool-{version}.tar.gz"
-    archive = await asyncio.to_thread(
-        web.fetch, f"https://sourceforge.net/projects/exiftool/files/{name}/download", timeout=300
-    )
+    archive = await _download(f"https://sourceforge.net/projects/exiftool/files/{name}/download", timeout=300)
     _verify(archive, sums.get(name), name)
 
     if system == "windows":
