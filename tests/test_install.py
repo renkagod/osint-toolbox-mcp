@@ -211,6 +211,26 @@ def test_download_survives_a_dropped_connection(monkeypatch):
     assert asyncio.run(install._download("https://exiftool.org/ver.txt")) == b"13.69"
 
 
+def test_exiftool_checksums_come_from_sourceforge_when_its_site_is_down(monkeypatch, tmp_path):
+    archive = zip_archive({"exiftool-13.70_64/exiftool(-k).exe": b"binary"})
+    listing = f"SHA2-256(exiftool-13.70_64.zip)= {hashlib.sha256(archive).hexdigest()}\n".encode()
+    files = {"ver.txt": b"13.70\n", "checksums-13.70.txt": listing, "exiftool-13.70_64.zip": archive}
+
+    def fake_fetch(url, **options):
+        if url.startswith("https://exiftool.org/"):
+            raise install.web.WebError("exiftool.org could not be reached: timed out")
+        return files[url.split("/")[-2]]
+
+    async def fake_sleep(seconds):
+        pass
+
+    monkeypatch.setattr(install, "_platform", lambda: ("windows", "amd64"))
+    monkeypatch.setattr(install.web, "fetch", fake_fetch)
+    monkeypatch.setattr(install.web.asyncio, "sleep", fake_sleep)
+    assert "13.70" in asyncio.run(install._exiftool(tmp_path))
+    assert (tmp_path / "exiftool" / "exiftool.exe").read_bytes() == b"binary"
+
+
 def test_dnstwist_gets_only_the_extras_it_uses(monkeypatch):
     commands = []
 

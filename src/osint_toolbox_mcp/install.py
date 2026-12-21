@@ -47,6 +47,7 @@ CHECKOUTS = {"spiderfoot": "smicallef/spiderfoot", "blackbird": "antoniaci/black
 
 # One dropped connection should not cost a whole tool
 _PAUSES = (5, 15)
+_EXIFTOOL_FILES = "https://sourceforge.net/projects/exiftool/files/{}/download"
 
 
 class InstallError(Exception):
@@ -212,13 +213,22 @@ async def _subfinder(home: Path) -> str:
     return f"done ({release.get('tag_name')}, {home / 'bin'})"
 
 
-async def _exiftool(home: Path) -> str:
-    system, _ = _platform()
-    version = (await _download("https://exiftool.org/ver.txt")).decode().strip()
+async def _exiftool_checksums(url: str) -> tuple[str, dict[str, str]]:
+    """The latest version and the SHA-256 of each of its files; `url` has {} for the file name."""
+    version = (await _download(url.format("ver.txt"))).decode(errors="replace").strip()
     if not re.fullmatch(r"\d+\.\d+", version):
         raise InstallError(f"unexpected ExifTool version {version!r}")
-    listing = await _download(f"https://exiftool.org/checksums-{version}.txt")
-    sums = dict(re.findall(r"SHA2-256\(([^)]+)\)=\s*([0-9a-f]{64})", listing.decode("utf-8", errors="replace")))
+    listing = await _download(url.format(f"checksums-{version}.txt"))
+    return version, dict(re.findall(r"SHA2-256\(([^)]+)\)=\s*([0-9a-f]{64})", listing.decode("utf-8", errors="replace")))
+
+
+async def _exiftool(home: Path) -> str:
+    system, _ = _platform()
+    try:
+        version, sums = await _exiftool_checksums("https://exiftool.org/{}")
+    except web.WebError:
+        # exiftool.org doesn't answer some networks; its author uploads the same files to SourceForge
+        version, sums = await _exiftool_checksums(_EXIFTOOL_FILES)
 
     if system == "windows":
         name = f"exiftool-{version}_64.zip"
@@ -230,7 +240,7 @@ async def _exiftool(home: Path) -> str:
                 "(brew install exiftool, apt install libimage-exiftool-perl)"
             )
         name = f"Image-ExifTool-{version}.tar.gz"
-    archive = await _download(f"https://sourceforge.net/projects/exiftool/files/{name}/download", timeout=300)
+    archive = await _download(_EXIFTOOL_FILES.format(name), timeout=300)
     _verify(archive, sums.get(name), name)
 
     if system == "windows":
